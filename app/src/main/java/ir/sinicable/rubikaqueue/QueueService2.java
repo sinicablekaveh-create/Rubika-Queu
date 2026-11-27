@@ -260,7 +260,7 @@ public class QueueService2 extends Service {
    }
 
    int n=JobStore.next(job);
-   if(n<0)return;
+   if(n<0){long due=JobStore.nextPendingAt(job);if(due>0){long pause=Math.max(1000L,Math.min(30000L,due-System.currentTimeMillis()));checkpoint(job,"گیرنده خطادار در انتهای صف منتظر است؛ صف پس از "+((pause+999)/1000)+" ثانیه دوباره بررسی می‌شود");Thread.sleep(pause);continue;}return;}
 
    long wait=nextAllowed-SystemClock.elapsedRealtime();
    if(wait>0){
@@ -270,12 +270,14 @@ public class QueueService2 extends Service {
    }
 
    JSONObject current=job.getJSONArray("recipients").getJSONObject(n);
+   current.put("not_before",0);
    boolean dispatch=false;
    try{
     if("group".equals(current.optString("kind"))){
      current.put("status","skipped");
      current.put("error","صف گروهی غیرفعال است");
-     checkpoint(job,"مورد "+(n+1)+" گروهی بود و کنار گذاشته شد؛ ادامه صف");
+     JobStore.moveToTail(job,n);
+     checkpoint(job,"مورد "+(n+1)+" گروهی بود؛ خطا و مخاطب به انتهای صف منتقل شد؛ ادامه صف");
      continue;
     }
 
@@ -295,7 +297,8 @@ public class QueueService2 extends Service {
      if(duplicate){
       current.put("status","skipped");
       current.put("error","مقصد تکراری در همین صف؛ ارسال دوم انجام نشد");
-      checkpoint(job,"مورد "+(n+1)+" تکراری بود؛ ادامه صف");
+      JobStore.moveToTail(job,n);
+      checkpoint(job,"مورد "+(n+1)+" تکراری بود؛ خطا و مخاطب به انتهای صف منتقل شد؛ ادامه صف");
       continue;
      }
     }
@@ -310,8 +313,10 @@ public class QueueService2 extends Service {
     if(guid.isEmpty()){
      current.put("status","skipped");
      current.put("error","حساب روبیکا برای این شماره پیدا نشد");
+     current.put("last_error_at",System.currentTimeMillis());
+     JobStore.moveToTail(job,n);
      nextAllowed=SystemClock.elapsedRealtime()+intervalMs;
-     checkpoint(job,"شماره "+(n+1)+" در روبیکا پیدا نشد؛ ادامه صف");
+     checkpoint(job,"شماره "+(n+1)+" پیدا نشد؛ خطا و مخاطب به انتهای صف منتقل شد؛ ادامه صف");
      continue;
     }
 
@@ -377,10 +382,12 @@ public class QueueService2 extends Service {
     current.put("status","skipped");
     current.put("error",MainActivity.error(api));
     current.put("server_code",c);
+    current.put("last_error_at",System.currentTimeMillis());
+    JobStore.moveToTail(job,n);
     job.put("retry_count",0);
     job.put("last_attempt",System.currentTimeMillis());
     nextAllowed=SystemClock.elapsedRealtime()+intervalMs;
-    checkpoint(job,"مورد "+(n+1)+" توسط سرور رد شد ("+c+")؛ صف به مورد بعدی ادامه می‌دهد");
+    checkpoint(job,"مورد "+(n+1)+" توسط سرور رد شد ("+c+")؛ خطا و مخاطب به انتهای صف منتقل شد؛ ارسال بعدی ادامه می‌یابد");
     continue;
 
    }catch(Exception problem){
@@ -391,6 +398,8 @@ public class QueueService2 extends Service {
      // Never repeat this row automatically, but keep processing the others.
      current.put("status","uncertain");
      current.put("error","نتیجه ارسال نامشخص؛ "+description);
+     current.put("last_error_at",System.currentTimeMillis());
+     JobStore.moveToTail(job,n);
      dispatch=false;
      job.put("last_attempt",System.currentTimeMillis());
      nextAllowed=SystemClock.elapsedRealtime()+intervalMs;
@@ -406,29 +415,25 @@ public class QueueService2 extends Service {
     if(permanent){
      current.put("status","skipped");
      current.put("error",description);
+     current.put("last_error_at",System.currentTimeMillis());
+     JobStore.moveToTail(job,n);
      job.put("last_attempt",System.currentTimeMillis());
      nextAllowed=SystemClock.elapsedRealtime()+intervalMs;
      checkpoint(job,"مورد "+(n+1)+" قابل ارسال نبود؛ کنار گذاشته شد و صف ادامه دارد");
      continue;
     }
 
-    // Before dispatch, automatic retry is safe because no message request was made.
+    // Safe to retry: this failed before a send request was dispatched.
+    // Backoff is per-recipient; rotating lets other due recipients proceed.
     int rowRetry=current.optInt("row_retry_count",0)+1;
-    current.put("row_retry_count",rowRetry);
-    current.put("error",description);
-    if(rowRetry>=5){
-     current.put("status","skipped");
-     current.put("error","پس از ۵ تلاش ناموفق پیش از ارسال کنار گذاشته شد؛ "+description);
-     current.put("row_retry_count",0);
-     job.put("next_retry_time",0);
-     nextAllowed=SystemClock.elapsedRealtime()+intervalMs;
-     checkpoint(job,"مورد "+(n+1)+" پس از ۵ خطای موقت کنار گذاشته شد؛ صف به مورد بعدی ادامه می‌دهد");
-     continue;
-    }
     long delay=RetryBackoff.delayMs(rowRetry,(long)(Math.random()*10000));
-    current.put("status","retry_wait");
-    job.put("next_retry_time",System.currentTimeMillis()+delay);
-    checkpoint(job,"خطای موقت پیش از ارسال مورد "+(n+1)+"؛ تلاش "+rowRetry+" از ۵ پس از "+((delay+999)/1000)+" ثانیه");
+    current.put("row_retry_count",rowRetry);
+    current.put("status","pending");
+    current.put("error",description);
+    current.put("last_error_at",System.currentTimeMillis());
+    current.put("not_before",System.currentTimeMillis()+delay);
+    JobStore.moveToTail(job,n);
+    checkpoint(job,"خطای پیش از ارسال مخاطب "+(n+1)+"؛ به انتهای صف منتقل شد؛ تلاش مجدد این مخاطب پس از "+((delay+999)/1000)+" ثانیه؛ صف با مخاطب بعدی ادامه می‌یابد");
    }finally{
     releaseCpu();
    }

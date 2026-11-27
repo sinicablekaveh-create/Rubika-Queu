@@ -40,6 +40,12 @@ public class CoreTests {
   fails(()->RubikaClient.validateEndpoint("https://iranlms.ir.evil.example/"),"Foreign endpoint rejected");
   fails(()->RubikaClient.validateEndpoint("http://messengerg2c1.iranlms.ir/"),"Cleartext endpoint rejected");
   JSONObject job=JobStore.create(r,"سلام","owner");check(JobStore.next(job)==0&&!JobStore.uncertain(job),"New queue starts with first record");
+  JSONObject rotating=JobStore.create(r,"سلام","owner");JSONObject failed=rotating.getJSONArray("recipients").getJSONObject(0);
+  failed.put("status","pending");failed.put("error","temporary test failure");failed.put("not_before",System.currentTimeMillis()+60000L);
+  JobStore.moveToTail(rotating,0);
+  check("temporary test failure".equals(rotating.getJSONArray("recipients").getJSONObject(1).optString("error")),"Failed recipient and error rotate to FIFO tail");
+  check(JobStore.next(rotating)==0,"Delayed failed recipient does not block next due recipient");
+  check(JobStore.nextPendingAt(rotating)>System.currentTimeMillis(),"Row-local retry deadline persists");
   job.getJSONArray("recipients").getJSONObject(0).put("status","sent");check(JobStore.next(job)==1,"Successful record excluded on resume");
   job.getJSONArray("recipients").getJSONObject(1).put("status","sending");
   JSONObject restored=new JSONObject(job.toString());check(JobStore.uncertain(restored)&&JobStore.next(restored)==-1,"Crash during sending blocks automatic retry");

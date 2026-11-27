@@ -23,7 +23,24 @@ public final class JobStore {
   for(ExcelReader.Entry e:r.entries)a.put(RubikaClient.obj("phone",e.phone,"name",e.name,"row",e.row,"status","pending","rnd",(int)RubikaClient.freshMessageRnd(),"error",""));
   return RubikaClient.obj("recipients",a,"message",message,"owner",owner,"last_attempt",0,"interval_seconds",SendInterval.MIN_SECONDS,"note","آماده؛ هنوز پیامی ارسال نشده","created",System.currentTimeMillis());
  }
- public static int next(JSONObject j)throws Exception {JSONArray a=j.getJSONArray("recipients");for(int i=0;i<a.length();i++)if(MessageQueuePolicy.mayDispatch(a.getJSONObject(i).optString("status")))return i;return -1;}
+ public static int next(JSONObject j)throws Exception {
+  JSONArray a=j.getJSONArray("recipients");long now=System.currentTimeMillis();
+  for(int i=0;i<a.length();i++){JSONObject row=a.getJSONObject(i);if(MessageQueuePolicy.mayDispatch(row.optString("status"))&&row.optLong("not_before",0)<=now)return i;}
+  return -1;
+ }
+ /** Rotate a failed recipient to the FIFO tail while retaining its error fields. */
+ public static void moveToTail(JSONObject job,int index)throws Exception {
+  JSONArray rows=job.getJSONArray("recipients");if(index<0||index>=rows.length()||index==rows.length()-1)return;
+  JSONObject failed=rows.getJSONObject(index);JSONArray reordered=new JSONArray();
+  for(int i=0;i<rows.length();i++)if(i!=index)reordered.put(rows.getJSONObject(i));
+  reordered.put(failed);job.put("recipients",reordered);
+ }
+ /** Earliest future retry time among pending rows, or zero. */
+ public static long nextPendingAt(JSONObject job)throws Exception {
+  JSONArray rows=job.getJSONArray("recipients");long nearest=Long.MAX_VALUE;
+  for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);if(MessageQueuePolicy.mayDispatch(row.optString("status"))){long due=row.optLong("not_before",0);if(due>System.currentTimeMillis())nearest=Math.min(nearest,due);}}
+  return nearest==Long.MAX_VALUE?0:nearest;
+ }
  /** Pending or waiting for a scheduled retry; a retry_wait row is not finished. */
  public static boolean hasWork(JSONObject j)throws Exception {
   JSONArray a=j.getJSONArray("recipients");
