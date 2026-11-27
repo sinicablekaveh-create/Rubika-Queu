@@ -272,6 +272,8 @@ public class QueueService extends Service {
    JSONObject current=job.getJSONArray("recipients").getJSONObject(n);
    current.put("not_before",0);
    boolean dispatch=false;
+   boolean deliveryConfirmed=false;
+   String confirmedMessageId="";
    try{
     if("group".equals(current.optString("kind"))){
      current.put("status","skipped");
@@ -336,6 +338,10 @@ public class QueueService extends Service {
 
     dispatch=true;
     String messageId=client.send(guid,job.getString("message"),current.getLong("rnd"));
+    // From this point the server has returned success. A later local storage
+    // failure must never turn this recipient back into pending (duplicate send).
+    deliveryConfirmed=true;
+    confirmedMessageId=messageId;
     dispatch=false;
     job.put("retry_count",0);
     JobStore.recordSuccess(current,messageId,System.currentTimeMillis());
@@ -392,6 +398,25 @@ public class QueueService extends Service {
 
    }catch(Exception problem){
     String description=MainActivity.error(problem);
+
+    if(deliveryConfirmed){
+     // The network call already returned success. Re-persist the terminal
+     // result; if storage remains unavailable, stop the worker. On restart,
+     // the durable pre-dispatch "sending" checkpoint is recovered as uncertain,
+     // never as pending, so the message cannot be sent twice automatically.
+     try{
+      long confirmedAt=System.currentTimeMillis();
+      JobStore.recordSuccess(current,confirmedMessageId,confirmedAt);
+      job.put("retry_count",0);
+      job.put("last_attempt",confirmedAt);
+      job.put("note","پذیرش سرور برای مخاطب "+(n+1)+" ثبت شد؛ ارسال تکراری انجام نمی‌شود");
+      JobStore.save(this,job);
+      notice(job.optString("note"));
+      continue;
+     }catch(Exception persistenceFailure){
+      throw new FatalQueueException("ارسال توسط سرور پذیرفته شد، اما ذخیره وضعیت محلی ناموفق بود؛ صف برای جلوگیری از ارسال تکراری متوقف شد. مورد پس از راه‌اندازی دوباره نیازمند بررسی است.");
+     }
+    }
 
     if(dispatch){
      // A transport failure after dispatch may have delivered the message.
