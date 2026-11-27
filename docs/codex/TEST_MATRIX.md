@@ -31,6 +31,11 @@
 - manual recipient mutation resets consent
 - Start All skips unchecked slots
 
+- Per-account history view reads only the selected account's owner-scoped archive
+- Uncertain review is disabled while its queue is running
+- Manual review verifies phone, GUID, and request random ID before saving
+- Manual review never dispatches or automatically retries a message
+
 ## Authorized runtime checks
 
 Use only user-controlled accounts and recipients who agreed to receive the test message.

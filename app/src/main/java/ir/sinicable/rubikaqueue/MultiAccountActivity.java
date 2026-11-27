@@ -82,7 +82,7 @@ public class MultiAccountActivity extends Activity {
   root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
   root.setPadding(dp(16),dp(14),dp(16),dp(26));scroll.addView(root);setContentView(scroll);
 
-  label(root,"روبیکا • نسخه ۳ | C++ / HTTPS",27,true);
+  label(root,"روبیکا • نسخه ۳.۰.۲ | C++ / HTTPS",27,true);
   label(root,"هر حساب نشست، Excel، متن، فاصله، retry و صف مستقل دارد. محدودیت سرور هر حساب رعایت می‌شود.",14,false);
 
   LinearLayout master=card("کنترل همزمان");
@@ -140,6 +140,7 @@ public class MultiAccountActivity extends Activity {
   button(c,"مکث صف حساب "+slot,()->pauseSlot(slot));
   button(c,"ادامه صف ذخیره‌شده حساب "+slot,()->startSlot(slot));
   a.queueStatus=label(c,"صفی ذخیره نشده",14,false);
+  button(c,"تاریخچه و بررسی خطاهای صف",()->showQueueHistory(slot));
  }
 
  void loadSlot(int slot){
@@ -407,6 +408,107 @@ public class MultiAccountActivity extends Activity {
    new AlertDialog.Builder(this).setTitle("پیش‌نمایش "+total+" گیرنده حساب "+slot).setMessage(s.toString()).setPositiveButton("بستن",null).show();
   }catch(Exception e){toast(MainActivity.error(e));}
  }
+
+ void showQueueHistory(int slot){
+  try{
+   JSONObject job=JobStore.load(this,slot);
+   String owner=job==null?"":job.optString("owner");
+   if(owner.isEmpty()){
+    RubikaClient account=Vault.load(this,slot);
+    if(account!=null)owner=account.guid;
+   }
+   StringBuilder report=new StringBuilder();
+   report.append("حساب ").append(slot).append("\n\n");
+   if(job==null){
+    report.append("صف ذخیره‌شده‌ای وجود ندارد.\n");
+   }else{
+    report.append("وضعیت فعلی صف\n").append(JobStore.summary(job)).append("\n\n");
+    org.json.JSONArray rows=job.optJSONArray("recipients");
+    int shown=0;
+    if(rows!=null){
+     for(int i=0;i<rows.length()&&shown<30;i++){
+      JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+      String state=row.optString("status");
+      if(!JobStore.needsReview(row)&&!"skipped".equals(state)&&!"retry_wait".equals(state))continue;
+      report.append(i+1).append(". +").append(row.optString("phone"));
+      String name=row.optString("name");if(!name.isEmpty())report.append(" • ").append(name);
+      report.append("\n").append(JobStore.statusLabel(row));
+      String error=row.optString("error");if(!error.isEmpty())report.append("\nعلت: ").append(error);
+      report.append("\n\n");shown++;
+     }
+    }
+    if(shown==0)report.append("مورد خطادار یا نیازمند بررسی در صف فعلی نیست.\n");
+    else if(rows!=null&&rows.length()>shown)report.append("برای مشاهدهٔ تمام ردیف‌ها، فایل اصلی صف محفوظ است؛ این نما حداکثر ۳۰ مورد مهم را نشان می‌دهد.\n");
+   }
+   if(!owner.isEmpty()){
+    try(SentHistoryStore history=new SentHistoryStore(this)){
+     report.append("\nآخرین سوابق ثبت‌شده\n");
+     String page=history.page(owner,0,20);
+     report.append(page.isEmpty()?"هنوز سابقهٔ ارسال ثبت‌شده‌ای وجود ندارد.\n":page);
+     report.append("\nتعداد کل سوابق این حساب: ").append(history.total(owner));
+    }
+   }
+   new AlertDialog.Builder(this).setTitle("تاریخچه حساب "+slot)
+       .setMessage(report.toString())
+       .setNeutralButton("بررسی مورد نامشخص",(d,w)->reviewNextUncertain(slot))
+       .setPositiveButton("بستن",null).show();
+  }catch(Exception e){toast("تاریخچه باز نشد: "+MainActivity.error(e));}
+ }
+
+ void reviewNextUncertain(int slot){
+  if(AccountSlots.running(slot)){
+   toast("برای جلوگیری از تداخل با صف، ابتدا صف همین حساب را مکث یا متوقف کنید");
+   return;
+  }
+  try{
+   JSONObject job=JobStore.load(this,slot);
+   if(job==null){toast("صف ذخیره‌شده‌ای وجود ندارد");return;}
+   org.json.JSONArray rows=job.getJSONArray("recipients");
+   for(int i=0;i<rows.length();i++){
+    JSONObject row=rows.getJSONObject(i);
+    if(!JobStore.needsReview(row))continue;
+    final int index=i;
+    final String expectedPhone=row.optString("phone");
+    final String expectedGuid=row.optString("guid");
+    final long expectedRnd=row.optLong("rnd");
+    String target=row.optString("name");
+    if(target.isEmpty())target="+"+row.optString("phone");
+    new AlertDialog.Builder(this).setTitle("بررسی نتیجه ارسال")
+      .setMessage("مخاطب: "+target+"\n\nابتدا گفت‌وگوی این مخاطب را در روبیکا بررسی کنید. اگر پیام را می‌بینید، نتیجه را تأیید کنید؛ در غیر این صورت مورد را رد کنید. هیچ ارسال مجددی از این پنجره انجام نمی‌شود.")
+      .setPositiveButton("پیام را در روبیکا دیدم",(d,w)->resolveUncertain(slot,index,expectedPhone,expectedGuid,expectedRnd,true))
+      .setNegativeButton("ارسال تأیید نشد؛ عبور",(d,w)->resolveUncertain(slot,index,expectedPhone,expectedGuid,expectedRnd,false))
+      .setNeutralButton("انصراف",null).show();
+    return;
+   }
+   toast("مورد نامشخصی برای بررسی وجود ندارد");
+  }catch(Exception e){toast("بررسی صف انجام نشد: "+MainActivity.error(e));}
+ }
+
+ void resolveUncertain(int slot,int index,String expectedPhone,String expectedGuid,long expectedRnd,boolean seen){
+  if(AccountSlots.running(slot)){
+   toast("صف فعال است؛ ابتدا آن را متوقف کنید");
+   return;
+  }
+  try{
+   JSONObject job=JobStore.load(this,slot);
+   if(job==null)throw new IOException("صف ذخیره‌شده پیدا نشد");
+   org.json.JSONArray rows=job.getJSONArray("recipients");
+   if(index<0||index>=rows.length())throw new IOException("ردیف صف تغییر کرده است؛ گزارش را دوباره باز کنید");
+   JSONObject row=rows.getJSONObject(index);
+   if(!expectedPhone.equals(row.optString("phone"))||
+      !expectedGuid.equals(row.optString("guid"))||
+      expectedRnd!=row.optLong("rnd"))
+    throw new IOException("ردیف صف از زمان باز شدن پنجره تغییر کرده است؛ گزارش را دوباره باز کنید");
+   JobStore.review(job,index,seen,System.currentTimeMillis());
+   JobStore.save(this,slot,job);
+   if(seen){
+    try(SentHistoryStore history=new SentHistoryStore(this)){history.archive(job,row);}
+   }
+   toast(seen?"تأیید دستی در تاریخچه ثبت شد؛ ارسال تکرار نمی‌شود":"مورد رد شد؛ ارسال خودکار انجام نمی‌شود");
+   showQueueHistory(slot);
+  }catch(Exception e){toast("ثبت نتیجه انجام نشد: "+MainActivity.error(e));}
+ }
+
  void pauseSlot(int slot){
   if(!AccountSlots.running(slot)){toast("صف حساب "+slot+" در حال اجرا نیست");return;}
   try{

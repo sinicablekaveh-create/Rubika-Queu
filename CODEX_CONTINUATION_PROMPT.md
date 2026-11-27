@@ -1,4 +1,4 @@
-# Codex Continuation Prompt — Rubika Triple Queue v3.0.0
+# Codex Continuation Prompt — Rubika Triple Queue v3.0.2
 
 Continue development from the current V3 baseline.
 
@@ -15,7 +15,7 @@ Read these files before editing:
 ## Current baseline
 
 - Android package: ir.sinicable.rubikaqueue.cpp180
-- Version: 3.0.0, versionCode 50
+- Version: 3.0.2, versionCode 52
 - Three independent personal-account slots and three independent queues
 - Java Android Views UI with Persian RTL labels
 - C++17/JNI module: librubikasendcore.so
@@ -29,6 +29,10 @@ Read these files before editing:
 - The official https://rubika.ir/botapi documentation is for bots, not personal-account login
 - Latest V3 APK build and APK signature v2/v3 verification succeeded
 - Live personal-account login and message delivery have not been verified for V3
+
+## Latest additive change
+
+- Per-account queue history and uncertainty-review view is available from each account panel. It is read-only except for an explicit user review of an uncertain row after that account's queue is stopped. Manual review verifies row identity before persisting and never dispatches a message.
 
 ## Non-negotiable behavior
 

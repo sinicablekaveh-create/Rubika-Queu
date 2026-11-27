@@ -4,8 +4,8 @@
 
 - Namespace: ir.sinicable.rubikaqueue
 - Application ID: ir.sinicable.rubikaqueue.cpp180
-- Version: 3.0.0
-- Version code: 50
+- Version: 3.0.2
+- Version code: 52
 - Min SDK: 26
 - Target SDK: 34
 - Compile SDK: 35
@@ -60,6 +60,10 @@ Important semantics:
 8. if a transport interruption occurs after dispatch, mark uncertain
 9. never automatically resend uncertain
 10. respect rate limits and Retry-After
+
+## History and manual review
+
+Each account panel can inspect its current queue and the append-only receipt log, filtered by the authenticated account owner. Uncertain rows require the queue to be stopped, then an explicit user decision after checking Rubika. The UI validates the row's phone, GUID, and request random ID before applying a review, and manual confirmation archives the row without dispatching a new request.
 
 ## Native layer
 

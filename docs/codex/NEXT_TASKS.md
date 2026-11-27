@@ -16,7 +16,7 @@
 
 ## P2 — user-facing improvements
 
-9. Add a history/review screen for sent, accepted, uncertain, and skipped rows.
+9. DONE — add a per-account history/error view with explicit, non-sending review of uncertain rows.
 10. Add recipient-list editing before Start.
 11. Reset consent after every recipient-list mutation.
 12. Improve foreground-service status and recovery explanations.
