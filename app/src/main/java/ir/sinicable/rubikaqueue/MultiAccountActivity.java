@@ -26,7 +26,7 @@ public class MultiAccountActivity extends Activity {
  static final int CSV_TEMPLATE_EXPORT_REQ=1102;
  String exportText="";
  static class Panel {
-  int slot; RubikaClient client; String codeHash=""; ExcelReader.Result imported; boolean busy=false;
+  int slot; RubikaClient client; String codeHash=""; ExcelReader.Result imported; boolean busy=false, verified=false;
   EditText phone,password,code,message,interval,manualPhone;
   Uri selectedPhoto; ImageView photoPreview; TextView photoStatus; CheckBox consent;
   TextView accountStatus,fileStatus,queueStatus;
@@ -107,6 +107,7 @@ public class MultiAccountActivity extends Activity {
   a.code=input(c,"کد ورود",InputType.TYPE_CLASS_NUMBER);a.code.setTextDirection(View.TEXT_DIRECTION_LTR);
   a.login=button(c,"تأیید کد و ورود حساب "+slot,()->signIn(slot));
   a.logout=button(c,"حذف ورود محلی حساب "+slot,()->logout(slot));
+  button(c,"آزمون ورود و ارسال یک پیام به حساب خودم",()->testAccount(slot));
 
   label(c,"صف مستقل حساب "+slot,17,true);
   button(c,"انتخاب Excel یا CSV حساب "+slot,()->pickExcel(slot));
@@ -143,7 +144,7 @@ public class MultiAccountActivity extends Activity {
 
  void loadSlot(int slot){
   task(slot,()->{
-   Panel a=p[slot];a.client=Vault.load(this,slot);
+   Panel a=p[slot];a.client=Vault.load(this,slot);a.verified=false;
    JSONObject job=JobStore.load(this,slot);
    if(job!=null)runOnUiThread(()->{
     if(a.message.getText().toString().trim().isEmpty())a.message.setText(job.optString("message"));
@@ -187,11 +188,29 @@ public class MultiAccountActivity extends Activity {
   task(slot,()->{
    a.client.signIn(otp,a.codeHash);Vault.save(this,slot,a.client.session());
    AccountSlots.setWaitingForAuth(slot,false);
+   String note="ورود حساب "+slot+" ذخیره شد";
+   try{a.client.verifySession();a.verified=true;note+=" و نشست از سرور تأیید شد";}
+   catch(Exception verifyProblem){a.verified=false;note+="؛ نشست ذخیره شد اما تأیید سرور کامل نشد؛ آزمون ورود را اجرا کنید";}
    try{a.client.register();}catch(Exception ignored){}
    a.codeHash="";
    runOnUiThread(()->{a.code.setText("");a.password.setText("");});
-   return "ورود حساب "+slot+" ذخیره شد";
+   return note;
   });
+ }
+
+ void testAccount(int slot){
+  if(AccountSlots.running(slot)){toast("برای آزمون، ابتدا صف همین حساب را متوقف کنید");return;}
+  new AlertDialog.Builder(this).setTitle("آزمون ورود حساب "+slot)
+   .setMessage("نشست ذخیره‌شده بررسی می‌شود و فقط یک پیام آزمایشی به گفت‌وگوی خود همین حساب فرستاده می‌شود. هیچ مخاطب دیگری پیام دریافت نمی‌کند.")
+   .setNegativeButton("انصراف",null)
+   .setPositiveButton("آزمون ورود و ارسال",(d,w)->task(slot,()->{
+    RubikaClient live=Vault.load(this,slot);
+    if(live==null||live.privateKey==null)throw new IOException("برای این حساب نشست ذخیره‌شده وجود ندارد؛ ابتدا وارد شوید");
+    live.verifySession();
+    String id=live.send(live.guid,"آزمایش ورود و ارسال پیام روبیکا",RubikaClient.freshMessageRnd());
+    p[slot].client=live;p[slot].verified=true;
+    return id.isEmpty()?"نشست تأیید شد؛ سرور پیام آزمایشی به حساب خودتان را پذیرفت، اما شناسه پیام برنگرداند":"ورود و ارسال آزمایشی به حساب خودتان موفق بود؛ شناسه پیام ثبت شد";
+   })).show();
  }
 
  void logout(int slot){
@@ -506,7 +525,7 @@ public class MultiAccountActivity extends Activity {
   Panel a=p[slot];if(a==null)return;
   boolean running=AccountSlots.running(slot),waiting=AccountSlots.waitingForAuth(slot);
   boolean signed=a.client!=null&&a.client.privateKey!=null;
-  a.accountStatus.setText(waiting?"صف منتظر ورود مجدد حساب "+slot+" است":signed?"وارد شده: +"+a.client.phone:"وارد حساب نشده");
+  a.accountStatus.setText(waiting?"صف منتظر ورود مجدد حساب "+slot+" است":signed?(a.verified?"نشست سرور تأیید شد: +"+a.client.phone:"نشست محلی ذخیره شده؛ آزمون ورود را اجرا کنید: +"+a.client.phone):"وارد حساب نشده");
   boolean accountEditable=!a.busy&&(!running||waiting);
   a.phone.setEnabled(accountEditable);a.password.setEnabled(accountEditable);a.code.setEnabled(accountEditable);
   a.sendCode.setEnabled(accountEditable);a.login.setEnabled(accountEditable);a.logout.setEnabled(accountEditable&&signed);

@@ -126,6 +126,9 @@ public class QueueService extends Service {
       try{sleepInterruptibly(15000L);}catch(InterruptedException stop){Thread.currentThread().interrupt();break;}
       continue;
      }
+     // Verify the stored session with Rubika before any recipient lookup or send.
+     // Invalid credentials enter the existing global re-authentication path.
+     client.verifySession();
 
      if(job.optLong("scheduled_start_at",0)>System.currentTimeMillis()){
       if(!ScheduleManager.schedule(this,job))
